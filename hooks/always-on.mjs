@@ -51,10 +51,11 @@ try {
   // The body group is optional so an empty block (`---` directly followed by
   // `---`) is stripped too; requiring a newline before the closing delimiter left
   // that case unmatched here while the sh and PowerShell hooks stripped it.
+  // Prefer the empty block so a later body delimiter cannot replace its closer.
   const body = fs
     .readFileSync(skillPath, "utf8")
     .replace(
-      /^---[^\S\r\n]*\r?\n(?:[\s\S]*?\r?\n)?---[^\S\r\n]*(?:\r?\n|$)/,
+      /^---[^\S\r\n]*\r?\n(?:[\s\S]*?\r?\n)??---[^\S\r\n]*(?:\r?\n|$)/,
       "",
     )
     .replace(/(?:\r?\n)+$/, "");

@@ -159,6 +159,23 @@ class AlwaysOnHookTest(unittest.TestCase):
 
         self.assertEqual(1, len(set(outputs.values())))
 
+    def test_runtimes_use_the_first_closing_frontmatter_delimiter(self):
+        skill_path = self.plugin_root / "skills" / "i-have-adhd" / "SKILL.md"
+        (self.config_dir / ".i-have-adhd-always").touch()
+        cases = (
+            ("---\n---\nBODY\n---\nTAIL\n", "BODY\n---\nTAIL\n"),
+            ("---\nname: fixture\n---\nBODY\n---\nTAIL\n", "BODY\n---\nTAIL\n"),
+            ("---\nname: fixture\nBODY\n", "---\nname: fixture\nBODY\n"),
+        )
+        for source, expected in cases:
+            skill_path.write_text(source)
+            for name, command in self.runtimes():
+                with self.subTest(runtime=name, source=source):
+                    result = self.run_hook(command)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertEqual("", result.stderr)
+                    self.assertEqual(expected, self.normalize(result.stdout).split("\n\n", 1)[1])
+
     def test_codex_command_runs_the_hook_instead_of_parsing_session_json(self):
         (self.config_dir / ".i-have-adhd-always").touch()
 
