@@ -28,6 +28,19 @@ function readSessionId() {
 try {
   const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
   const flagPath = path.join(claudeDir, ".i-have-adhd-always");
+  const sessionId = readSessionId();
+  const loadedPath = sessionId ? path.join(claudeDir, ".i-have-adhd-loaded-" + sessionId) : "";
+  let clearFailed = false;
+
+  // Every attributed SessionStart replaces the previous output signal, even
+  // when this start is suppressed. Never reuse evidence from an older start.
+  if (loadedPath) {
+    try {
+      fs.unlinkSync(loadedPath);
+    } catch (error) {
+      if (error.code !== "ENOENT") clearFailed = true;
+    }
+  }
 
   // Only fire when the user has opted in.
   if (!fs.existsSync(flagPath)) process.exit(0);
@@ -37,7 +50,6 @@ try {
   // user has said "stop adhd mode", reversing a choice the banner promises holds
   // for the session. The UserPromptSubmit hook records the phrase; an unreadable
   // payload leaves no session to check and injects as before.
-  const sessionId = readSessionId();
   if (sessionId && fs.existsSync(path.join(claudeDir, ".i-have-adhd-off-" + sessionId))) {
     process.exit(0);
   }
@@ -60,10 +72,20 @@ try {
     )
     .replace(/(?:\r?\n)+$/, "");
 
+  process.stdout.on("error", () => process.exit(0));
   process.stdout.write(
     "ADHD MODE ACTIVE (always-on). The ruleset below applies to every response. " +
       '"stop adhd mode" turns it off for this session; ' +
       `delete ${flagPath} to turn always-on off for good.\n\n${body}\n`,
+    (error) => {
+      if (error || !loadedPath || clearFailed) return;
+      // This records successful local output, not acceptance by the host/model.
+      try {
+        fs.writeFileSync(loadedPath, "", { flag: "wx", mode: 0o600 });
+      } catch {
+        // Without a persisted signal the reminder must stay silent.
+      }
+    },
   );
 } catch {
   // Never block session start.

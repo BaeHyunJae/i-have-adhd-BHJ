@@ -11,19 +11,15 @@ try {
   }
   $flagPath = Join-Path $claudeDir ".i-have-adhd-always"
 
-  if (-not (Test-Path -LiteralPath $flagPath -PathType Leaf)) {
-    exit 0
-  }
-
   # This event also fires on resume and compaction, so it re-injects mid-session.
   # Without this check that re-injection re-asserts ADHD MODE ACTIVE after the user
   # has said "stop adhd mode", reversing a choice the banner promises holds for the
   # session. The UserPromptSubmit hook records the phrase as a marker named after
   # the session; an unreadable payload leaves no session to check and the ruleset
   # is injected as before.
+  $sessionId = ""
   if ([Console]::IsInputRedirected) {
     $payload = [Console]::In.ReadToEnd()
-    $sessionId = ""
     if ($payload) {
       try {
         $candidate = ($payload | ConvertFrom-Json).session_id
@@ -34,11 +30,27 @@ try {
         # A payload this hook cannot parse is one it cannot attribute.
       }
     }
-    if ($sessionId) {
-      $markerPath = Join-Path $claudeDir ".i-have-adhd-off-$sessionId"
-      if (Test-Path -LiteralPath $markerPath -PathType Leaf) {
-        exit 0
-      }
+  }
+
+  $loadedPath = ""
+  $clearFailed = $false
+  if ($sessionId) {
+    $loadedPath = Join-Path $claudeDir ".i-have-adhd-loaded-$sessionId"
+    # Clear the previous output signal even when this start will be suppressed.
+    try {
+      [System.IO.File]::Delete($loadedPath)
+    } catch {
+      $clearFailed = $true
+    }
+  }
+
+  if (-not (Test-Path -LiteralPath $flagPath -PathType Leaf)) {
+    exit 0
+  }
+  if ($sessionId) {
+    $markerPath = Join-Path $claudeDir ".i-have-adhd-off-$sessionId"
+    if (Test-Path -LiteralPath $markerPath -PathType Leaf) {
+      exit 0
     }
   }
 
@@ -71,6 +83,17 @@ try {
   $banner = 'ADHD MODE ACTIVE (always-on). The ruleset below applies to every response. ' +
     '"stop adhd mode" turns it off for this session; delete '
   [Console]::Out.Write($banner + $flagPath + " to turn always-on off for good.`n`n" + $body + "`n")
+  [Console]::Out.Flush()
+  if ($loadedPath -and -not $clearFailed) {
+    # The signal means local output completed, not that a host/model accepted it.
+    try {
+      $signal = [System.IO.File]::Open($loadedPath, [System.IO.FileMode]::CreateNew,
+        [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+      $signal.Dispose()
+    } catch {
+      # Without a persisted signal the reminder must stay silent.
+    }
+  }
 } catch {
   # Never block session start.
   exit 0

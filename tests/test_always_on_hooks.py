@@ -82,6 +82,15 @@ class AlwaysOnHookTest(unittest.TestCase):
             text=True,
         )
 
+    def run_prompt(self, session_id):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("the UserPromptSubmit hook needs node")
+        return self.run_hook(
+            [node, self.plugin_root / "hooks" / "session-state.mjs"],
+            {"session_id": session_id, "prompt": "hello"},
+        )
+
     @staticmethod
     def normalize(stdout):
         # The banner embeds the flag path. On Windows the sh runtime joins it
@@ -255,6 +264,90 @@ class AlwaysOnHookTest(unittest.TestCase):
                 self.assertIn("ADHD MODE ACTIVE", self.normalize(result.stdout))
                 self.assertEqual("", result.stderr)
 
+    def test_flag_enabled_midchat_waits_for_real_session_start_in_each_runtime(self):
+        flag = self.config_dir / ".i-have-adhd-always"
+        for name, command in self.runtimes():
+            with self.subTest(runtime=name):
+                flag.unlink(missing_ok=True)
+                session_id = "flag-toggle-" + name
+                loaded = self.config_dir / (".i-have-adhd-loaded-" + session_id)
+                startup = self.run_hook(command, {"session_id": session_id, "source": "startup"})
+                self.assertEqual(0, startup.returncode, startup.stderr)
+                self.assertEqual("", startup.stdout)
+                self.assertFalse(loaded.exists())
+
+                flag.touch()
+                prompt = self.run_prompt(session_id)
+                self.assertEqual(0, prompt.returncode, prompt.stderr)
+                self.assertEqual("", prompt.stdout)
+
+                resumed = self.run_hook(command, {"session_id": session_id, "source": "resume"})
+                self.assertEqual(0, resumed.returncode, resumed.stderr)
+                self.assertIn("ADHD MODE ACTIVE", resumed.stdout)
+                self.assertEqual(b"", loaded.read_bytes())
+                reminder = self.run_prompt(session_id)
+                self.assertEqual(0, reminder.returncode, reminder.stderr)
+                self.assertIn("always-on preference is ON", reminder.stdout)
+
+    def test_suppressed_session_start_clears_loaded_signal_in_each_runtime(self):
+        flag = self.config_dir / ".i-have-adhd-always"
+        for name, command in self.runtimes():
+            for suppression in ("flag-off", "session-off"):
+                with self.subTest(runtime=name, suppression=suppression):
+                    flag.touch()
+                    session_id = name + "-" + suppression
+                    loaded = self.config_dir / (".i-have-adhd-loaded-" + session_id)
+                    off = self.config_dir / (".i-have-adhd-off-" + session_id)
+                    initial = self.run_hook(command, {"session_id": session_id, "source": "startup"})
+                    self.assertEqual(0, initial.returncode, initial.stderr)
+                    self.assertIn("ADHD MODE ACTIVE", initial.stdout)
+                    self.assertEqual(b"", loaded.read_bytes())
+                    if suppression == "flag-off":
+                        flag.unlink()
+                    else:
+                        off.touch()
+
+                    suppressed = self.run_hook(command, {"session_id": session_id, "source": "compact"})
+                    self.assertEqual(0, suppressed.returncode, suppressed.stderr)
+                    self.assertEqual("", suppressed.stdout)
+                    self.assertFalse(loaded.exists())
+                    flag.touch()
+                    off.unlink(missing_ok=True)
+                    self.assertEqual("", self.run_prompt(session_id).stdout)
+
+    def test_runtimes_do_not_publish_loaded_signal_for_invalid_session_ids(self):
+        (self.config_dir / ".i-have-adhd-always").touch()
+        for name, command in self.runtimes():
+            for session_id in ("../escaped", "bad/id", "x" * 129, 123):
+                with self.subTest(runtime=name, session_id=session_id):
+                    result = self.run_hook(command, {"session_id": session_id})
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertIn("ADHD MODE ACTIVE", result.stdout)
+                    self.assertEqual([], list(self.config_dir.glob(".i-have-adhd-loaded-*")))
+
+    def test_runtimes_emit_complete_body_when_loaded_signal_cannot_be_invalidated(self):
+        (self.config_dir / ".i-have-adhd-always").touch()
+        body = "Complete ruleset head.\n---\nComplete ruleset tail.\n"
+        skill_path = self.plugin_root / "skills" / "i-have-adhd" / "SKILL.md"
+        skill_path.write_text("---\nname: fixture\n---\n" + body)
+        self.assertTrue(self.runtimes(), "no hook runtime is available")
+        for name, command in self.runtimes():
+            with self.subTest(runtime=name):
+                session_id = "clear-failed-" + name
+                loaded = self.config_dir / (".i-have-adhd-loaded-" + session_id)
+                # A nonempty directory at the signal path fails file unlink in
+                # every runtime without relying on platform permission emulation.
+                loaded.mkdir()
+                retained = loaded / "retained"
+                retained.write_text("old signal obstruction")
+                result = self.run_hook(command, {"session_id": session_id, "source": "compact"})
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("", result.stderr)
+                self.assertIn("ADHD MODE ACTIVE (always-on)", result.stdout)
+                self.assertEqual(body, self.normalize(result.stdout).split("\n\n", 1)[1])
+                self.assertEqual("old signal obstruction", retained.read_text())
+                self.assertTrue(loaded.is_dir())
+
 
 class SessionStateHookTest(unittest.TestCase):
     """The UserPromptSubmit hook: records the off phrase, restates the ruleset."""
@@ -264,6 +357,7 @@ class SessionStateHookTest(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
         self.plugin_root = Path(self.temp_dir.name) / "plugin"
         shutil.copytree(ROOT / "hooks", self.plugin_root / "hooks")
+        shutil.copytree(ROOT / "skills", self.plugin_root / "skills")
         self.config_dir = Path(self.temp_dir.name) / "claude config"
         self.config_dir.mkdir()
         self.node = shutil.which("node")
@@ -285,6 +379,18 @@ class SessionStateHookTest(unittest.TestCase):
     def marker(self, session_id="session-one"):
         return self.config_dir / (".i-have-adhd-off-" + session_id)
 
+    def run_session_start(self, session_id="session-one", source="startup"):
+        env = os.environ.copy()
+        env["CLAUDE_CONFIG_DIR"] = str(self.config_dir)
+        return subprocess.run(
+            [self.node, str(self.plugin_root / "hooks" / "always-on.mjs")],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+            input=json.dumps({"session_id": session_id, "source": source}),
+        )
+
     def test_records_the_off_phrase_against_the_session(self):
         (self.config_dir / ".i-have-adhd-always").touch()
 
@@ -305,13 +411,14 @@ class SessionStateHookTest(unittest.TestCase):
         ):
             with self.subTest(prompt=prompt):
                 (self.config_dir / ".i-have-adhd-always").touch()
+                self.assertIn("ADHD MODE ACTIVE", self.run_session_start().stdout)
                 self.marker().touch()
 
                 result = self.run_hook(prompt)
 
                 self.assertEqual(0, result.returncode)
                 self.assertFalse(self.marker().exists())
-                self.assertIn("ADHD MODE ACTIVE", result.stdout)
+                self.assertIn("always-on preference is ON", result.stdout)
 
     def test_quoted_and_fenced_text_is_discussion_not_instruction(self):
         # The phrase appears in this project's own docs, in the ruleset the
@@ -319,15 +426,60 @@ class SessionStateHookTest(unittest.TestCase):
         # Acting on a quotation would turn the mode off for talking about it.
         (self.config_dir / ".i-have-adhd-always").touch()
 
-        for prompt in ('the docs say "stop adhd mode" somewhere', "run `normal mode`"):
+        for prompt in ('the docs say "stop adhd mode" somewhere', "run `normal mode`", "```\nstop adhd mode\n```"):
             with self.subTest(prompt=prompt):
                 result = self.run_hook(prompt)
                 self.assertEqual(0, result.returncode)
                 self.assertFalse(self.marker().exists())
 
-    def test_the_reminder_is_silent_unless_the_ruleset_is_in_context(self):
-        # The reminder restates a ruleset; it does not carry one. Without the
-        # always-on flag nothing was injected, so there is nothing to restate.
+    def test_actual_smart_double_quoted_install_document_is_discussion(self):
+        (self.config_dir / ".i-have-adhd-always").touch()
+        self.assertIn("ADHD MODE ACTIVE", self.run_session_start().stdout)
+        # Captured public INSTALL.zh-CN.md line 165, unchanged from the document.
+        document = "该钩子只在标志文件存在时触发，因此仅安装插件不会改变任何行为。“stop adhd mode”仍可在当前会话中将其关闭。"
+        prefix = "\ub2e4\uc74c \uc124\uce58 \ubb38\uc11c \ubb38\uc7a5\uc744 \uc124\uba85\ud574\uc918:\n"
+        for quoted in (document, document.replace("“", '"').replace("”", '"')):
+            with self.subTest(document=quoted):
+                result = self.run_hook(prefix + quoted)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertFalse(self.marker().exists())
+                self.assertIn("always-on preference is ON", result.stdout)
+
+    def test_old_off_marker_survives_another_session_write_and_resume(self):
+        (self.config_dir / ".i-have-adhd-always").touch()
+        self.assertIn("ADHD MODE ACTIVE", self.run_session_start().stdout)
+        stopped = self.run_hook("stop adhd mode")
+        self.assertEqual(0, stopped.returncode, stopped.stderr)
+        self.assertTrue(self.marker().exists())
+        os.utime(self.marker(), (1, 1))
+
+        other = self.run_hook("normal mode", session_id="session-two")
+        self.assertEqual(0, other.returncode, other.stderr)
+        self.assertTrue(self.marker("session-two").exists())
+        self.assertTrue(self.marker().exists())
+        resumed = self.run_session_start(source="resume")
+        self.assertEqual(0, resumed.returncode, resumed.stderr)
+        self.assertEqual("", resumed.stdout)
+        self.assertTrue(self.marker().exists())
+
+    def test_stale_loaded_signal_reports_prior_output_without_claiming_latest_delivery(self):
+        (self.config_dir / ".i-have-adhd-always").touch()
+        self.assertIn("ADHD MODE ACTIVE", self.run_session_start().stdout)
+        loaded = self.config_dir / ".i-have-adhd-loaded-session-one"
+        self.assertEqual(b"", loaded.read_bytes())
+        # Represent a retained old output signal. Actual Windows deny-delete
+        # behavior is a separate host reproduction, not this fixture's claim.
+        os.utime(loaded, (1, 1))
+        result = self.run_hook("hello")
+        self.assertEqual(0, result.returncode, result.stderr)
+        context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("always-on preference is ON", context)
+        self.assertIn("previous SessionStart wrote the ruleset locally", context)
+        self.assertIn("does not verify delivery after the latest resume or compaction", context)
+        self.assertNotIn("ADHD MODE ACTIVE", context)
+
+    def test_the_reminder_is_silent_without_opt_in(self):
+        # The reminder carries no ruleset and requires an explicit opt-in.
         result = self.run_hook("hello")
 
         self.assertEqual(0, result.returncode)
@@ -344,6 +496,7 @@ class SessionStateHookTest(unittest.TestCase):
 
     def test_the_reminder_is_valid_hook_output(self):
         (self.config_dir / ".i-have-adhd-always").touch()
+        self.assertIn("ADHD MODE ACTIVE", self.run_session_start().stdout)
 
         result = self.run_hook("hello")
 

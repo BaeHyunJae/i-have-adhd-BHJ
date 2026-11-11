@@ -1,5 +1,5 @@
 // UserPromptSubmit hook: keeps "stop adhd mode" in force for the rest of the
-// session, and restates that the ruleset applies once per prompt.
+// session, and reports the preference and prior local rules output per prompt.
 //
 // Why: the SessionStart hook's matcher covers `compact`, so a compaction
 // re-injects the ruleset and re-asserts ADHD MODE ACTIVE. The banner
@@ -12,9 +12,9 @@
 // never silences another one running beside it. A fresh session takes a new id
 // and so cannot carry a marker, which is why there is no source branch here.
 //
-// The reminder restates a ruleset that is already in context rather than
-// carrying one, which is why it is worth a line per prompt: long sessions and
-// competing per-turn injections wear the ruleset down, and one line re-anchors it.
+// The loaded marker records previous local SessionStart output. Clearing it can
+// fail, and local output does not prove host delivery after a later restore.
+// The reminder must preserve that distinction rather than assert current delivery.
 //
 // Runs under Node for the same reason as always-on.mjs: no POSIX shell needed.
 // Never blocks a prompt: any failure exits 0 and emits nothing.
@@ -22,11 +22,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-
-// Markers older than this are swept on the next write. A session that ends
-// without turning the mode back on leaves its marker behind, and nothing else
-// ever deletes it.
-const STALE_MARKER_MS = 7 * 24 * 60 * 60 * 1000;
 
 // The phrases SKILL.md names as turning the ruleset off.
 const OFF_PHRASES = /\b(?:stop adhd mode|normal mode)\b/i;
@@ -62,7 +57,8 @@ function stripQuotedText(prompt) {
   return prompt
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`[^`]*`/g, " ")
-    .replace(/"[^"]*"/g, " ");
+    .replace(/"[^"]*"/g, " ")
+    .replace(/“[^”]*”/g, " ");
 }
 
 function removeMarker(markerPath) {
@@ -85,23 +81,6 @@ function writeMarker(markerPath) {
   }
 }
 
-function sweepStaleMarkers(claudeDir, prefix) {
-  try {
-    const cutoff = Date.now() - STALE_MARKER_MS;
-    for (const name of fs.readdirSync(claudeDir)) {
-      if (!name.startsWith(prefix)) continue;
-      const full = path.join(claudeDir, name);
-      try {
-        if (fs.lstatSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
-      } catch {
-        // One unreadable entry must not stop the sweep.
-      }
-    }
-  } catch {
-    // No config directory to sweep.
-  }
-}
-
 try {
   const payload = readPayload();
   const prompt = typeof payload?.prompt === "string" ? payload.prompt : "";
@@ -112,18 +91,25 @@ try {
   const alwaysPath = path.join(claudeDir, ".i-have-adhd-always");
   const markerPrefix = ".i-have-adhd-off-";
   const markerPath = path.join(claudeDir, markerPrefix + sessionId);
+  const loadedPath = path.join(claudeDir, ".i-have-adhd-loaded-" + sessionId);
 
   const spoken = stripQuotedText(prompt);
   if (ON_PHRASES.test(spoken)) {
     removeMarker(markerPath);
   } else if (OFF_PHRASES.test(spoken)) {
-    sweepStaleMarkers(claudeDir, markerPrefix);
     writeMarker(markerPath);
   }
 
-  // Nothing to restate unless always-on put the ruleset in context, and saying
-  // it is active would be a lie once the user has turned the mode off.
-  const active = fs.existsSync(alwaysPath) && !fs.existsSync(markerPath);
+  // Mention prior local output only while opted in and without a saved OFF.
+  // The signal does not establish delivery after the latest restore.
+  let loaded = false;
+  try {
+    const signal = fs.lstatSync(loadedPath);
+    loaded = signal.isFile() && signal.size === 0;
+  } catch {
+    // A missing or unreadable signal cannot establish prior SessionStart output.
+  }
+  const active = fs.existsSync(alwaysPath) && !fs.existsSync(markerPath) && loaded;
   if (!active) process.exit(0);
 
   process.stdout.write(
@@ -131,7 +117,9 @@ try {
       hookSpecificOutput: {
         hookEventName: "UserPromptSubmit",
         additionalContext:
-          "ADHD MODE ACTIVE (always-on) — the ruleset injected at session start applies to this response.",
+          "i-have-adhd always-on preference is ON and this session has no saved OFF marker. " +
+          "A previous SessionStart wrote the ruleset locally; this reminder does not verify delivery after the latest resume or compaction. " +
+          "Apply the complete canonical ruleset if it is present in context.",
       },
     }),
   );
