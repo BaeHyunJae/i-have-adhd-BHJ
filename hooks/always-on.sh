@@ -12,9 +12,6 @@
 # even if $0 is a relative path.
 script_dir=$(cd -- "$(dirname -- "$0")" 2>/dev/null && pwd) || exit 0
 
-# Session state lives where the UserPromptSubmit hook keeps it, whichever
-# directory the flag was found in, so both hooks name the same files.
-claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 
 if [ -n "$CLAUDE_CONFIG_DIR" ]; then
   flag_path="$CLAUDE_CONFIG_DIR/.i-have-adhd-always"
@@ -31,6 +28,9 @@ else
     esac
   fi
 fi
+
+# Session state sits beside the flag, where the UserPromptSubmit hook looks too.
+claude_dir=$(dirname -- "$flag_path")
 
 # This event also fires on resume and compaction, so it re-injects mid-session.
 # Without this check that re-injection re-asserts ADHD MODE ACTIVE after the user

@@ -14,9 +14,9 @@
 // as fallbacks.
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveFlagPath } from "./flag-path.mjs";
 
 // Reading the payload is what lets this hook tell one session from another. A
 // TTY means a manual run with no payload to read, where a blocking read hangs.
@@ -31,41 +31,13 @@ function readSessionId() {
   }
 }
 
-function resolveFlagPath(scriptDir) {
-  if (process.env.I_HAVE_ADHD_CLIENT === "copilot") {
-    const copilotDir =
-      process.env.COPILOT_HOME || path.join(os.homedir(), ".copilot");
-    return path.join(copilotDir, ".i-have-adhd-always");
-  }
-
-  if (process.env.CLAUDE_CONFIG_DIR) {
-    return path.join(process.env.CLAUDE_CONFIG_DIR, ".i-have-adhd-always");
-  }
-
-  const isCodexOnly =
-    Boolean(process.env.PLUGIN_ROOT) && !process.env.CLAUDE_PLUGIN_ROOT;
-  if (!isCodexOnly) {
-    const marker = `${path.sep}plugins${path.sep}cache${path.sep}`;
-    const index = scriptDir.indexOf(marker);
-    if (index > 0) {
-      const cacheFlag = path.join(
-        scriptDir.slice(0, index),
-        ".i-have-adhd-always",
-      );
-      if (fs.existsSync(cacheFlag)) return cacheFlag;
-    }
-  }
-
-  return path.join(os.homedir(), ".claude", ".i-have-adhd-always");
-}
 
 try {
   // Resolve SKILL.md relative to this script's own location, not a trusted env var.
   const scriptDir = path.dirname(fileURLToPath(import.meta.url));
   const flagPath = resolveFlagPath(scriptDir);
-  // Session state lives where the UserPromptSubmit hook keeps it, whichever
-  // directory the flag was found in, so both hooks name the same files.
-  const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+  // Session state sits beside the flag, where the UserPromptSubmit hook looks too.
+  const claudeDir = path.dirname(flagPath);
   const sessionId = readSessionId();
   const loadedPath = sessionId ? path.join(claudeDir, ".i-have-adhd-loaded-" + sessionId) : "";
   let clearFailed = false;

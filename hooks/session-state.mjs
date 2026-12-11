@@ -20,8 +20,9 @@
 // Never blocks a prompt: any failure exits 0 and emits nothing.
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveFlagPath } from "./flag-path.mjs";
 
 // The phrases SKILL.md names as turning the ruleset off.
 const OFF_PHRASES = /\b(?:stop adhd mode|normal mode)\b/i;
@@ -87,8 +88,11 @@ try {
   const sessionId = typeof payload?.session_id === "string" ? payload.session_id : "";
   if (!SESSION_ID.test(sessionId)) process.exit(0);
 
-  const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
-  const alwaysPath = path.join(claudeDir, ".i-have-adhd-always");
+  // Resolve the flag exactly as the SessionStart hook does and keep session
+  // state beside it; otherwise a scrubbed CLAUDE_CONFIG_DIR sends this hook to
+  // ~/.claude while the SessionStart hook reads the real config directory.
+  const alwaysPath = resolveFlagPath(path.dirname(fileURLToPath(import.meta.url)));
+  const claudeDir = path.dirname(alwaysPath);
   const markerPrefix = ".i-have-adhd-off-";
   const markerPath = path.join(claudeDir, markerPrefix + sessionId);
   const loadedPath = path.join(claudeDir, ".i-have-adhd-loaded-" + sessionId);

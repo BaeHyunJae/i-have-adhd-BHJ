@@ -7,13 +7,6 @@
 
 try {
   $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-  # Session state lives where the UserPromptSubmit hook keeps it, whichever
-  # directory the flag was found in, so both hooks name the same files.
-  $claudeDir = if ($env:CLAUDE_CONFIG_DIR) {
-    $env:CLAUDE_CONFIG_DIR
-  } else {
-    Join-Path ([Environment]::GetFolderPath("UserProfile")) ".claude"
-  }
   if ($env:CLAUDE_CONFIG_DIR) {
     $flagPath = Join-Path $env:CLAUDE_CONFIG_DIR ".i-have-adhd-always"
   } else {
@@ -30,6 +23,9 @@ try {
       }
     }
   }
+
+  # Session state sits beside the flag, where the UserPromptSubmit hook looks too.
+  $claudeDir = Split-Path -Parent $flagPath
 
   # This event also fires on resume and compaction, so it re-injects mid-session.
   # Without this check that re-injection re-asserts ADHD MODE ACTIVE after the user

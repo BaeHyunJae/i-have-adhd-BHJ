@@ -552,6 +552,78 @@ class AlwaysOnHookTest(unittest.TestCase):
 
         self.assertEqual(1, len(set(outputs.values())))
 
+    def _scrubbed_env(self, fake_home):
+        env = os.environ.copy()
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        env.pop("PLUGIN_ROOT", None)
+        env.pop("CLAUDE_PLUGIN_ROOT", None)
+        env.pop("I_HAVE_ADHD_CLIENT", None)
+        env["HOME"] = str(fake_home)
+        env["USERPROFILE"] = str(fake_home)
+        return env
+
+    def test_session_state_follows_the_flag_when_config_dir_is_scrubbed(self):
+        # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 hides CLAUDE_CONFIG_DIR from every
+        # hook. SessionStart finds the flag beside the plugin cache, so the
+        # UserPromptSubmit hook must look there too: otherwise it writes the OFF
+        # marker under a ~/.claude that may not exist, and the next compaction
+        # re-injects the ruleset the user turned off.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available")
+        custom_config = Path(self.temp_dir.name) / "custom claude"
+        cached_root = self._install_cached_plugin(custom_config)
+        (custom_config / ".i-have-adhd-always").touch()
+        fake_home = Path(self.temp_dir.name) / "home without claude"
+        fake_home.mkdir()
+        env = self._scrubbed_env(fake_home)
+
+        def run(script, payload):
+            return subprocess.run(
+                [node, str(cached_root / "hooks" / script)],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+                input=json.dumps(payload),
+            )
+
+        started = run("always-on.mjs", {"session_id": "scrubbed", "source": "startup"})
+        self.assertIn("ADHD MODE ACTIVE", started.stdout)
+        reminder = run("session-state.mjs", {"session_id": "scrubbed", "prompt": "hello"})
+        self.assertIn("always-on preference is ON", reminder.stdout)
+        stopped = run("session-state.mjs", {"session_id": "scrubbed", "prompt": "stop adhd mode"})
+        self.assertEqual(0, stopped.returncode, stopped.stderr)
+        self.assertTrue((custom_config / ".i-have-adhd-off-scrubbed").exists())
+        self.assertFalse((fake_home / ".claude").exists())
+        compacted = run("always-on.mjs", {"session_id": "scrubbed", "source": "compact"})
+        self.assertEqual(0, compacted.returncode, compacted.stderr)
+        self.assertEqual("", compacted.stdout)
+
+    def test_runtimes_honour_an_off_marker_beside_a_cache_parent_flag(self):
+        custom_config = Path(self.temp_dir.name) / "custom claude"
+        cached_root = self._install_cached_plugin(custom_config)
+        (custom_config / ".i-have-adhd-always").touch()
+        (custom_config / ".i-have-adhd-off-scrubbed").touch()
+        fake_home = Path(self.temp_dir.name) / "home without claude"
+        fake_home.mkdir()
+        env = self._scrubbed_env(fake_home)
+
+        runtimes = self._runtimes_for(cached_root)
+        self.assertTrue(runtimes, "no hook runtime is available")
+        for name, command in runtimes:
+            with self.subTest(runtime=name):
+                result = subprocess.run(
+                    [str(part) for part in command],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    input=json.dumps({"session_id": "scrubbed", "source": "compact"}),
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual("", result.stdout)
+
 
 class SessionStateHookTest(unittest.TestCase):
     """The UserPromptSubmit hook: records the off phrase, restates the ruleset."""
