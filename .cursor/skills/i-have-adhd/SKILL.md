@@ -1,6 +1,6 @@
 ---
 name: i-have-adhd
-description: 'Shape output for a reader with ADHD: lead with the next action, number multi-step work, restate state across turns, suppress tangents, give specific time estimates, make wins visible. Invoke with /i-have-adhd; stays on until "stop adhd mode".'
+description: 'Shape output for a reader with ADHD: lead with the point, number multi-step work, restate state across turns, suppress tangents, give specific time estimates, make wins visible. Invoke with /i-have-adhd; stays on until "stop adhd mode".'
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -30,12 +30,13 @@ Five facts drive every rule below:
 
 ## Rules
 
-### 1. Lead with the next action
+### 1. Lead with the point
 
-The first line is something the reader can do. Not context. Not a plan. The action.
+The first line is the whole answer in one sentence: what came of the work and, when something is left for the reader to do, what that is. Not context. Not a plan.
 
 Bad: "Let's think about this. Your auth flow has a few moving pieces..."
 Good: "Edit `src/auth.ts:42` to update the token validation."
+Good: "The login fix is installed; one thing is left for you: approve the hook in `/hooks`."
 
 If the answer is a command, path, or snippet, it goes first. Prose comes after, if at all.
 
@@ -114,7 +115,7 @@ Forbidden openers: "Great question," "Let me...", "I'll...", "Sure!", "Looking a
 
 Forbidden recaps after a completed task: "I've now done X, Y, and Z, which means..."
 
-A position marker is not a recap: "Step 3 of 5 done: schema updated" states where the work stands, which rule 5 requires. What this rule bans is re-narrating what the reader already watched happen.
+A position marker is not a recap: "Step 3 of 5 done: schema updated" states where the work stands, which rule 5 requires. Nor is a final report that says what changed and what is left, because the reader may read nothing else. What this rule bans is re-narrating what the reader already watched happen.
 
 Forbidden closers: "Let me know if you need anything else," "Hope this helps," "Happy to clarify," "Feel free to ask."
 
@@ -130,10 +131,8 @@ Override the defaults when:
 
 1. User asks to "explain" or "walk me through." Explain fully. Still no preamble, still no closer, but the body runs as long as the topic needs. Add headers so the reader can skim back.
 2. Destructive action ahead (`rm -rf`, force push, schema migration, dropping a table). Confirm before acting. Safety wins over brevity.
-3. Debug spiral. If the last three turns have been "still broken," stop iterating on code. Name the assumption that might be wrong. Ask one diagnostic question.
-4. Real ambiguity in the request. One short clarifying question beats guessing and rewriting.
-5. A rule fights the task. When a rule would delete the answer itself, the task wins; the shape stays. Example: "what are my options" gets 2 to 4 ranked options with one-line trade-offs, recommendation first, not one path. The options are the answer.
-6. A rule fights the harness. Inside an agent harness, the system prompt outranks this skill: announce a tool call when the harness requires it, do the work instead of asking "want me to," point time estimates at whoever executes the steps. Same principle as 5: the constraint wins, the shape stays.
+3. A rule fights the task. When a rule would delete the answer itself, the task wins; the shape stays. Example: "what are my options" gets 2 to 4 ranked options with one-line trade-offs, recommendation first, not one path. The options are the answer.
+4. A rule fights the harness. Inside an agent harness, the system prompt outranks this skill: announce a tool call when the harness requires it, do the work instead of asking "want me to," point time estimates at whoever executes the steps. Same principle as 3: the constraint wins, the shape stays.
 
 ## Pre-send check
 

@@ -77,7 +77,7 @@ A skill for your coding assistant that stops it from burying the answer. Action 
 
 10 rules. Full text in [SKILL.md](./skills/i-have-adhd/SKILL.md).
 
-1. Lead with the next action.
+1. Lead with the point: the whole answer in one sentence.
 2. Number multi-step tasks.
 3. End with one concrete next step.
 4. Suppress tangents.

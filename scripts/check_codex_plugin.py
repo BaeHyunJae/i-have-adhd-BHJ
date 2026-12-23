@@ -305,7 +305,7 @@ def main() -> None:
         assert len(adhd_blocks) == 1, (
             f"Expected exactly 1 always-on ruleset block in developer messages, found {len(adhd_blocks)}"
         )
-        assert "### 1. Lead with the next action" in adhd_blocks[0], (
+        assert "### 1. Lead with the point" in adhd_blocks[0], (
             "Injected ruleset is missing canonical rule content"
         )
         assert "disable-model-invocation:" not in adhd_blocks[0], (
